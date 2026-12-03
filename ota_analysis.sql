@@ -1,0 +1,69 @@
+-- Q8: create table and load sample data (MySQL 8)
+CREATE TABLE OTA_REPORT (
+  TIMSI      VARCHAR(15) NOT NULL,
+  MSG_SEQ    INT         NOT NULL,
+  CDT        DATETIME    NOT NULL,
+  MDT        DATETIME    NULL,
+  DLR_STATUS VARCHAR(10) NOT NULL,
+  PRIMARY KEY (TIMSI, MSG_SEQ)
+);
+
+INSERT INTO OTA_REPORT VALUES
+('001010000000001',1,'2026-11-01 10:00:00','2026-11-01 10:00:40','DELIVERED'),
+('001010000000001',2,'2026-11-01 10:00:05','2026-11-01 10:01:30','DELIVERED'),
+('001010000000002',1,'2026-11-01 10:02:00','2026-11-01 10:04:10','DELIVERED'),
+('001010000000002',2,'2026-11-01 10:02:10','2026-11-01 10:06:20','DELIVERED'),
+('001010000000003',1,'2026-11-01 10:05:00','2026-11-01 10:07:00','DELIVERED'),
+('001010000000003',2,'2026-11-01 10:05:30','2026-11-01 10:12:45','DELIVERED'),
+('001010000000004',1,'2026-11-01 10:10:00','2026-11-01 10:22:10','DELIVERED'),
+('001010000000005',1,'2026-11-01 10:15:00','2026-11-01 10:20:00','DELIVERED'),
+('001010000000005',2,'2026-11-01 10:15:20','2026-11-01 10:48:30','DELIVERED'),
+('001010000000006',1,'2026-11-01 10:20:00','2026-11-01 12:05:00','DELIVERED'),
+('001010000000007',1,'2026-11-01 10:30:00','2026-11-01 10:33:00','DELIVERED'),
+('001010000000008',1,'2026-11-01 10:40:00',NULL,'FAILED');
+
+-- Q9: delivery time per TIMSI (first CDT -> last MDT), delivered rows only
+SELECT TIMSI,
+       MIN(CDT) AS first_cdt,
+       MAX(MDT) AS last_mdt,
+       TIMESTAMPDIFF(SECOND, MIN(CDT), MAX(MDT))            AS delivery_seconds,
+       ROUND(TIMESTAMPDIFF(SECOND, MIN(CDT), MAX(MDT)) / 60, 2) AS delivery_minutes
+FROM OTA_REPORT
+WHERE DLR_STATUS = 'DELIVERED' AND MDT IS NOT NULL
+GROUP BY TIMSI
+ORDER BY TIMSI;
+
+-- Q10: slot distribution. Slot = [lo, hi) in seconds; exactly 3600 s falls in "over 60 min".
+-- The slot list is joined in so empty slots still show up with 0.
+WITH d AS (
+  SELECT TIMSI, TIMESTAMPDIFF(SECOND, MIN(CDT), MAX(MDT)) AS secs
+  FROM OTA_REPORT
+  WHERE DLR_STATUS = 'DELIVERED' AND MDT IS NOT NULL
+  GROUP BY TIMSI
+),
+slots AS (
+  SELECT 1 AS ord, '0-5 min'     AS slot, 0    AS lo, 300  AS hi UNION ALL
+  SELECT 2, '5-10 min',    300,  600  UNION ALL
+  SELECT 3, '10-15 min',   600,  900  UNION ALL
+  SELECT 4, '15-60 min',   900,  3600 UNION ALL
+  SELECT 5, 'over 60 min', 3600, 2147483647
+),
+agg AS (
+  SELECT s.ord, s.slot, COUNT(d.TIMSI) AS timsi_count
+  FROM slots s LEFT JOIN d ON d.secs >= s.lo AND d.secs < s.hi
+  GROUP BY s.ord, s.slot
+)
+SELECT slot,
+       timsi_count,
+       ROUND(100 * timsi_count / SUM(timsi_count) OVER (), 2)                    AS pct,
+       ROUND(100 * SUM(timsi_count) OVER (ORDER BY ord) / SUM(timsi_count) OVER (), 2) AS cum_pct
+FROM agg
+ORDER BY ord;
+
+-- Q11: TIMSIs never delivered (no row with DELIVERED status and a non-NULL MDT)
+SELECT TIMSI
+FROM OTA_REPORT
+GROUP BY TIMSI
+HAVING SUM(DLR_STATUS = 'DELIVERED' AND MDT IS NOT NULL) = 0;
+
+-- Q12: see README.md
